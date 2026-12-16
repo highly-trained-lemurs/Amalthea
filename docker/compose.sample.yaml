@@ -1,0 +1,118 @@
+name: dockerfile-sample
+
+services:
+  sample-cli:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: final
+      args:
+        PUBLISHED_PROJECT: SampleCli
+        RUNTIME_BASE: app
+    restart: no
+
+  sample-api:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: final
+      args:
+        PUBLISHED_PROJECT: SampleApi
+        RUNTIME_BASE: web
+    ports:
+      - "8080:8080"
+    environment:
+      - ASPNETCORE_URLS=http://+:8080
+      - ASPNETCORE_ENVIRONMENT=Development
+
+  sample-api-self-contained:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: final
+      args:
+        PUBLISHED_PROJECT: SampleApi
+        RUNTIME_BASE: self-contained
+    depends_on:
+      sample-api-migrate-database:
+        condition: service_completed_successfully
+    ports:
+      - "8081:8080"
+    environment:
+      - ASPNETCORE_URLS=http://+:8080
+      - ASPNETCORE_ENVIRONMENT=Development
+
+  sample-api-migrate-database:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: migrations
+      args:
+        PUBLISHED_PROJECT: SampleApi
+        DATABASE_PROJECT: Sample.Data
+    restart: no
+
+  sample-api-pack:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: pack
+      args:
+        CONFIGURATION: Release
+        DOTNET_VERSION: "10.0"
+    volumes:
+      - ../artifacts/nuget/:/packages/
+    entrypoint: [ "sh", "-c", "cp /app/publish/*.nupkg /packages/ 2>/dev/null; echo 'Packages copied to ./packages/'" ]
+
+  sample-api-publish:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: publish
+      args:
+        PUBLISHED_PROJECT: SampleApi
+        RUNTIME_BASE: web
+    volumes:
+      - ../artifacts/upload/:/output/
+    entrypoint: [ "sh", "-c", "cp -r /app/publish/* /output/ && echo 'Published output copied to ./upload/'" ]
+
+  sample-api-profiled:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: final
+      args:
+        PUBLISHED_PROJECT: SampleApi
+        RUNTIME_BASE: web
+    depends_on:
+      pyroscope-dotnet:
+        condition: service_completed_successfully
+    ports:
+      - "8082:8080"
+    volumes:
+      - pyroscope-dotnet:/pyroscope:ro
+    environment:
+      - ASPNETCORE_URLS=http://+:8080
+      - ASPNETCORE_ENVIRONMENT=Development
+      - CORECLR_ENABLE_PROFILING=1
+      - CORECLR_PROFILER={BD1A650D-AC5D-4896-B64F-D6FA25D6B26A}
+      - CORECLR_PROFILER_PATH=/pyroscope/Pyroscope.Profiler.Native.so
+      - LD_PRELOAD=/pyroscope/Pyroscope.Linux.ApiWrapper.x64.so
+      - LD_LIBRARY_PATH=/pyroscope
+      - PYROSCOPE_APPLICATION_NAME=sample-api-profiled
+      - PYROSCOPE_SERVER_ADDRESS=http://host.docker.internal:4040
+      - PYROSCOPE_PROFILING_ENABLED=1
+      - PYROSCOPE_PROFILING_ALLOCATION_ENABLED=true
+      - PYROSCOPE_PROFILING_LOCK_ENABLED=true
+      - PYROSCOPE_PROFILING_EXCEPTION_ENABLED=true
+      - PYROSCOPE_PROFILING_LOG_DIR=/tmp/pyroscope
+
+  pyroscope-dotnet:
+    image: alpine:3.24
+    restart: no
+    volumes:
+      - pyroscope-dotnet:/pyroscope
+    command: [ "sh", "-c", "wget -qO /tmp/pyroscope.tar.gz https://github.com/grafana/pyroscope-dotnet/releases/download/pyroscope-1.6.1/pyroscope.1.6.1-musl-x86_64.tar.gz && echo 'ce86add3ef806b57b3d933474bacab5f2c9116b289b8e0fdc582992084cbbc9b  /tmp/pyroscope.tar.gz' | sha256sum -c - && tar xzf /tmp/pyroscope.tar.gz -C /pyroscope" ]
+
+volumes:
+  pyroscope-dotnet:
